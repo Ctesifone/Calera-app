@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ca">
 <head>
@@ -324,8 +323,7 @@ footer {
     </div>
 
     <div id="modeNotice" class="mode-notice">
-      Pots consultar i provar la selecció dels modes.
-      En aquesta fase, les seleccions no s'envien a la caldera.
+      Les ordres s'envien a la LilyGO. El canvi només es considera aplicat quan la placa el confirma.
     </div>
   </div>
 
@@ -335,9 +333,11 @@ footer {
     </h2>
     <div id="weekList"></div>
     <div class="notice">
-      Aquests horaris són els que consten actualment a la base de dades.
-      En aquesta fase només es poden consultar; encara no es poden modificar.
+      Modifica els dies i desa la programació. Els canvis s'enviaran a Cloudflare i la LilyGO els sincronitzarà automàticament.
     </div>
+    <div id="scheduleEditor" style="margin-top:14px"></div>
+    <button id="saveScheduleButton" style="width:100%;margin-top:14px">Desar programació</button>
+    <div id="scheduleMessage" class="muted" style="margin-top:10px"></div>
   </div>
 
   <div class="card">
@@ -371,6 +371,9 @@ const $ = id => document.getElementById(id);
 let refreshTimer = null;
 let actualMode = "MANUAL";
 let previewMode = null;
+let scheduleRows = [];
+let modePending = false;
+let scheduleSaving = false;
 
 function showLogin(message = "") {
   $("login").classList.remove("hidden");
@@ -461,15 +464,9 @@ function renderModeOptions() {
     button.setAttribute("aria-pressed", String(isPreview));
   });
 
-  if (previewMode && previewMode !== actualMode) {
-    $("modeNotice").textContent =
-      "Selecció de prova: " + modeName(previewMode) +
-      ". Aquesta selecció només és visual i encara no s'ha enviat a la caldera.";
-  } else {
-    $("modeNotice").textContent =
-      "El mode actual és " + modeName(actualMode) +
-      ". Pots provar altres seleccions, però encara no s'envien ordres a la caldera.";
-  }
+  $("modeNotice").textContent = modePending
+    ? "Ordre enviada. Esperant confirmació de la LilyGO..."
+    : "Mode confirmat per la LilyGO: " + modeName(actualMode) + ".";
 }
 
 function renderState(state) {
@@ -500,22 +497,34 @@ function renderState(state) {
 }
 
 function renderSchedule(rows) {
-  const ordered = [...rows].sort((a,b) => Number(a.day)-Number(b.day));
-
-  $("weekList").innerHTML = ordered.map(day => {
-    const enabled = Number(day.enabled) === 1;
-    const hours = minutesToTime(day.start_minute) + " – " +
-                  minutesToTime(day.stop_minute);
-
-    return `
-      <div class="day">
-        <span class="day-name">${DAYS[Number(day.day)] || "—"}</span>
-        <span class="hours">${enabled ? hours : "—"}</span>
-        <span class="day-state ${enabled ? "" : "disabled"}">
-          ${enabled ? "ACTIU" : "INACTIU"}
-        </span>
-      </div>`;
+  scheduleRows = [...rows].sort((a,b) => Number(a.day)-Number(b.day)).map(r => ({
+    day:Number(r.day), enabled:Number(r.enabled) === 1,
+    start_minute:Number(r.start_minute), stop_minute:Number(r.stop_minute)
+  }));
+  $("weekList").innerHTML = scheduleRows.map(day => {
+    const hours = minutesToTime(day.start_minute) + " – " + minutesToTime(day.stop_minute);
+    return `<div class="day"><span class="day-name">${DAYS[day.day]}</span><span class="hours">${day.enabled ? hours : "—"}</span><span class="day-state ${day.enabled ? "" : "disabled"}">${day.enabled ? "ACTIU" : "INACTIU"}</span></div>`;
   }).join("");
+  $("scheduleEditor").innerHTML = scheduleRows.map(day => `
+    <div style="padding:12px 0;border-bottom:1px solid var(--line)">
+      <label style="display:flex;align-items:center;gap:9px;margin:0 0 8px"><input type="checkbox" data-enabled="${day.day}" ${day.enabled ? "checked" : ""} style="width:auto;margin:0">${DAYS[day.day]}</label>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <label>Inici<input type="time" data-start="${day.day}" value="${minutesToTime(day.start_minute)}"></label>
+        <label>Final<input type="time" data-stop="${day.day}" value="${minutesToTime(day.stop_minute)}"></label>
+      </div>
+    </div>`).join("");
+}
+
+function readScheduleEditor() {
+  return scheduleRows.map(row => {
+    const enabled = document.querySelector(`[data-enabled="${row.day}"]`).checked;
+    const startText = document.querySelector(`[data-start="${row.day}"]`).value;
+    const stopText = document.querySelector(`[data-stop="${row.day}"]`).value;
+    const toMinutes = value => { const [h,m] = value.split(":").map(Number); return h*60+m; };
+    const start = toMinutes(startText), stop = toMinutes(stopText);
+    if (!startText || !stopText || (enabled && stop <= start)) throw new Error("A " + DAYS[row.day] + ", l'hora final ha de ser posterior a la inicial.");
+    return {day:row.day, enabled:enabled ? 1 : 0, start_minute:start, stop_minute:stop};
+  });
 }
 
 async function loadState() {
@@ -525,6 +534,7 @@ async function loadState() {
     const data = await api("/api/state");
     renderState(data.state);
     renderSchedule(data.schedule || []);
+    if (data.state.control_mode) { modePending = false; }
     $("userName").textContent = data.username || "Usuari";
     $("dashboardMessage").textContent =
       "Dades consultades correctament.";
@@ -556,10 +566,36 @@ function stopRefresh() {
 }
 
 document.querySelectorAll(".mode-option").forEach(button => {
-  button.addEventListener("click", () => {
-    previewMode = button.dataset.mode;
-    renderModeOptions();
+  button.addEventListener("click", async () => {
+    if (modePending) return;
+    const mode = button.dataset.mode;
+    if (mode === actualMode) return;
+    if (!confirm("Vols enviar l'ordre " + modeName(mode) + " a la caldera?")) return;
+    modePending = true; previewMode = mode; renderModeOptions();
+    document.querySelectorAll(".mode-option").forEach(b => b.disabled = true);
+    try {
+      await api("/api/commands", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode})});
+      $("dashboardMessage").textContent = "Ordre enviada. Esperant que la LilyGO la confirmi...";
+    } catch (error) {
+      modePending = false; previewMode = null; renderModeOptions();
+      $("dashboardMessage").textContent = "No s'ha pogut enviar l'ordre: " + error.message;
+    } finally { document.querySelectorAll(".mode-option").forEach(b => b.disabled = false); }
   });
+});
+
+$("saveScheduleButton").addEventListener("click", async () => {
+  if (scheduleSaving) return;
+  let rows;
+  try { rows = readScheduleEditor(); } catch (error) { $("scheduleMessage").textContent = error.message; return; }
+  if (!confirm("Vols desar aquesta programació setmanal?")) return;
+  scheduleSaving = true; $("saveScheduleButton").disabled = true;
+  $("scheduleMessage").textContent = "Desant els set dies...";
+  try {
+    for (const row of rows) await api("/api/schedule", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(row)});
+    $("scheduleMessage").textContent = "Programació desada a Cloudflare. La LilyGO l'actualitzarà automàticament.";
+    await loadState();
+  } catch (error) { $("scheduleMessage").textContent = "Error en desar: " + error.message; }
+  finally { scheduleSaving = false; $("saveScheduleButton").disabled = false; }
 });
 
 $("loginForm").addEventListener("submit", async event => {
