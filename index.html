@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ca">
 <head>
@@ -67,6 +68,11 @@ h1 { font-size:21px; margin:0; letter-spacing:-.5px; }
 .status-line {
   display:flex;align-items:center;gap:9px;
   font-size:14px;font-weight:650;
+}
+.refresh-panel {
+  margin-top:14px;
+  padding-top:13px;
+  border-top:1px solid var(--line);
 }
 .dot {
   width:10px;height:10px;border-radius:50%;
@@ -243,6 +249,14 @@ footer {
       <span id="connectionDot" class="dot"></span>
       <span id="connectionText">Comprovant connexió...</span>
     </div>
+    <div class="refresh-panel">
+      <div class="status-line">
+        <span class="dot online"></span>
+        <span id="refreshText">Consulta automàtica cada 5 segons</span>
+      </div>
+      <button id="refreshButton" class="secondary"
+        style="width:100%;margin-top:12px">↻ Actualitzar dades</button>
+    </div>
     <div class="info-grid">
       <div class="info">
         <div class="info-label">Última comunicació</div>
@@ -341,14 +355,8 @@ footer {
   </div>
 
   <div class="card">
-    <div class="status-line">
-      <span class="dot online"></span>
-      <span id="refreshText">Consulta automàtica cada 30 segons</span>
-    </div>
-    <button id="refreshButton" class="secondary"
-      style="width:100%;margin-top:14px">↻ Actualitzar dades</button>
     <button id="logoutButton" class="secondary"
-      style="width:100%;margin-top:9px">Tancar sessió</button>
+      style="width:100%">Tancar sessió</button>
     <div id="dashboardMessage" class="muted" style="margin-top:12px"></div>
   </div>
 </section>
@@ -369,6 +377,8 @@ if (tg) {
 
 const $ = id => document.getElementById(id);
 let refreshTimer = null;
+let refreshInProgress = false;
+let scheduleEditorDirty = false;
 let actualMode = "MANUAL";
 let previewMode = null;
 let scheduleRows = [];
@@ -505,14 +515,16 @@ function renderSchedule(rows) {
     const hours = minutesToTime(day.start_minute) + " – " + minutesToTime(day.stop_minute);
     return `<div class="day"><span class="day-name">${DAYS[day.day]}</span><span class="hours">${day.enabled ? hours : "—"}</span><span class="day-state ${day.enabled ? "" : "disabled"}">${day.enabled ? "ACTIU" : "INACTIU"}</span></div>`;
   }).join("");
-  $("scheduleEditor").innerHTML = scheduleRows.map(day => `
-    <div style="padding:12px 0;border-bottom:1px solid var(--line)">
-      <label style="display:flex;align-items:center;gap:9px;margin:0 0 8px"><input type="checkbox" data-enabled="${day.day}" ${day.enabled ? "checked" : ""} style="width:auto;margin:0">${DAYS[day.day]}</label>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <label>Inici<input type="time" data-start="${day.day}" value="${minutesToTime(day.start_minute)}"></label>
-        <label>Final<input type="time" data-stop="${day.day}" value="${minutesToTime(day.stop_minute)}"></label>
-      </div>
-    </div>`).join("");
+  if (!scheduleEditorDirty) {
+    $("scheduleEditor").innerHTML = scheduleRows.map(day => `
+      <div style="padding:12px 0;border-bottom:1px solid var(--line)">
+        <label style="display:flex;align-items:center;gap:9px;margin:0 0 8px"><input type="checkbox" data-enabled="${day.day}" ${day.enabled ? "checked" : ""} style="width:auto;margin:0">${DAYS[day.day]}</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <label>Inici<input type="time" data-start="${day.day}" value="${minutesToTime(day.start_minute)}"></label>
+          <label>Final<input type="time" data-stop="${day.day}" value="${minutesToTime(day.stop_minute)}"></label>
+        </div>
+      </div>`).join("");
+  }
 }
 
 function readScheduleEditor() {
@@ -528,6 +540,8 @@ function readScheduleEditor() {
 }
 
 async function loadState() {
+  if (refreshInProgress) return;
+  refreshInProgress = true;
   $("refreshText").textContent = "Actualitzant dades...";
 
   try {
@@ -539,7 +553,7 @@ async function loadState() {
     $("dashboardMessage").textContent =
       "Dades consultades correctament.";
     $("refreshText").textContent =
-      "Darrera consulta: " + new Date().toLocaleTimeString("ca-ES");
+      "Darrera consulta: " + new Date().toLocaleTimeString("ca-ES") + " · pròxima en 5 s";
   } catch (error) {
     if (error.message.includes("Sessió")) {
       sessionStorage.removeItem("caldera_token");
@@ -550,14 +564,16 @@ async function loadState() {
 
     $("dashboardMessage").textContent =
       "No s'han pogut actualitzar les dades: " + error.message;
-    $("refreshText").textContent = "No s'ha pogut actualitzar";
+    $("refreshText").textContent = "No s'ha pogut actualitzar; es tornarà a provar en 5 s";
+  } finally {
+    refreshInProgress = false;
   }
 }
 
 function startRefresh() {
   stopRefresh();
   loadState();
-  refreshTimer = setInterval(loadState, 30000);
+  refreshTimer = setInterval(loadState, 5000);
 }
 
 function stopRefresh() {
@@ -583,6 +599,13 @@ document.querySelectorAll(".mode-option").forEach(button => {
   });
 });
 
+$("scheduleEditor").addEventListener("focusin", () => {
+  scheduleEditorDirty = true;
+});
+$("scheduleEditor").addEventListener("input", () => {
+  scheduleEditorDirty = true;
+});
+
 $("saveScheduleButton").addEventListener("click", async () => {
   if (scheduleSaving) return;
   let rows;
@@ -592,6 +615,7 @@ $("saveScheduleButton").addEventListener("click", async () => {
   $("scheduleMessage").textContent = "Desant els set dies...";
   try {
     for (const row of rows) await api("/api/schedule", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(row)});
+    scheduleEditorDirty = false;
     $("scheduleMessage").textContent = "Programació desada a Cloudflare. La LilyGO l'actualitzarà automàticament.";
     await loadState();
   } catch (error) { $("scheduleMessage").textContent = "Error en desar: " + error.message; }
