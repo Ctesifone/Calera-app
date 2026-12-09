@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ca">
 <head>
@@ -384,6 +383,9 @@ let previewMode = null;
 let scheduleRows = [];
 let modePending = false;
 let scheduleSaving = false;
+let pendingMode = null;
+let pendingSince = 0;
+let editorRevision = 0;
 
 function showLogin(message = "") {
   $("login").classList.remove("hidden");
@@ -397,7 +399,7 @@ function showDashboard() {
 }
 
 function token() {
-  return sessionStorage.getItem("caldera_token");
+  return localStorage.getItem("caldera_token");
 }
 
 async function api(path, options = {}) {
@@ -411,7 +413,9 @@ async function api(path, options = {}) {
 
   const data = await response.json();
   if (!response.ok || !data.ok) {
-    throw new Error(data.error || "Error de comunicació");
+    const err = new Error(data.error || "Error de comunicació");
+    err.status = response.status;
+    throw err;
   }
   return data;
 }
@@ -425,7 +429,7 @@ function dateTime(epoch) {
 
 function minutesToTime(value) {
   const n = Number(value);
-  if (n === 1440) return "24:00";
+  if (n === 1440) return "00:00"; // mitjanit al final del dia
   const h = Math.floor(n / 60);
   const m = n % 60;
   return String(h).padStart(2,"0") + ":" +
@@ -493,7 +497,7 @@ function renderState(state) {
   $("updatedAt").textContent = dateTime(state.updated_at);
 
   actualMode = normalizedMode(state.control_mode);
-  previewMode = null;
+  previewMode = modePending ? pendingMode : null;
 
   $("mode").textContent = modeName(state.control_mode);
   renderModeOptions();
@@ -516,6 +520,7 @@ function renderSchedule(rows) {
     return `<div class="day"><span class="day-name">${DAYS[day.day]}</span><span class="hours">${day.enabled ? hours : "—"}</span><span class="day-state ${day.enabled ? "" : "disabled"}">${day.enabled ? "ACTIU" : "INACTIU"}</span></div>`;
   }).join("");
   if (!scheduleEditorDirty) {
+    editorRevision = Math.max(0, ...rows.map(r => Number(r.updated_at) || 0));
     $("scheduleEditor").innerHTML = scheduleRows.map(day => `
       <div style="padding:12px 0;border-bottom:1px solid var(--line)">
         <label style="display:flex;align-items:center;gap:9px;margin:0 0 8px"><input type="checkbox" data-enabled="${day.day}" ${day.enabled ? "checked" : ""} style="width:auto;margin:0">${DAYS[day.day]}</label>
@@ -533,8 +538,18 @@ function readScheduleEditor() {
     const startText = document.querySelector(`[data-start="${row.day}"]`).value;
     const stopText = document.querySelector(`[data-stop="${row.day}"]`).value;
     const toMinutes = value => { const [h,m] = value.split(":").map(Number); return h*60+m; };
-    const start = toMinutes(startText), stop = toMinutes(stopText);
-    if (!startText || !stopText || (enabled && stop <= start)) throw new Error("A " + DAYS[row.day] + ", l'hora final ha de ser posterior a la inicial.");
+    const keepOriginal = () => ({day:row.day, enabled:0, start_minute:row.start_minute, stop_minute:row.stop_minute});
+    if (!startText || !stopText) {
+      if (enabled) throw new Error("A " + DAYS[row.day] + ", cal indicar l'hora d'inici i la d'aturada.");
+      return keepOriginal();
+    }
+    const start = toMinutes(startText);
+    let stop = toMinutes(stopText);
+    if (stop === 0) stop = 1440; // 00:00 = mitjanit al final del dia
+    if (stop <= start) {
+      if (enabled) throw new Error("A " + DAYS[row.day] + ", l'hora final ha de ser posterior a la inicial.");
+      return keepOriginal(); // dia desactivat: es conserven els valors anteriors
+    }
     return {day:row.day, enabled:enabled ? 1 : 0, start_minute:start, stop_minute:stop};
   });
 }
@@ -546,17 +561,26 @@ async function loadState() {
 
   try {
     const data = await api("/api/state");
+    let commandNote = "";
+    if (modePending) {
+      const confirmed = normalizedMode(data.state.control_mode) === pendingMode;
+      const timedOut = Date.now() - pendingSince > 30000;
+      if (confirmed || timedOut) {
+        modePending = false;
+        if (!confirmed) commandNote = "La LilyGO no ha confirmat l'ordre " + modeName(pendingMode) + " en 30 s (pot haver caducat o ser rebutjada).";
+        pendingMode = null;
+      }
+    }
     renderState(data.state);
     renderSchedule(data.schedule || []);
-    if (data.state.control_mode) { modePending = false; }
     $("userName").textContent = data.username || "Usuari";
     $("dashboardMessage").textContent =
-      "Dades consultades correctament.";
+      commandNote || "Dades consultades correctament.";
     $("refreshText").textContent =
       "Darrera consulta: " + new Date().toLocaleTimeString("ca-ES") + " · pròxima en 5 s";
   } catch (error) {
     if (error.message.includes("Sessió")) {
-      sessionStorage.removeItem("caldera_token");
+      localStorage.removeItem("caldera_token");
       stopRefresh();
       showLogin("La sessió ha caducat. Torna a iniciar-la.");
       return;
@@ -587,13 +611,13 @@ document.querySelectorAll(".mode-option").forEach(button => {
     const mode = button.dataset.mode;
     if (mode === actualMode) return;
     if (!confirm("Vols enviar l'ordre " + modeName(mode) + " a la caldera?")) return;
-    modePending = true; previewMode = mode; renderModeOptions();
+    modePending = true; pendingMode = mode; pendingSince = Date.now(); previewMode = mode; renderModeOptions();
     document.querySelectorAll(".mode-option").forEach(b => b.disabled = true);
     try {
       await api("/api/commands", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode})});
       $("dashboardMessage").textContent = "Ordre enviada. Esperant que la LilyGO la confirmi...";
     } catch (error) {
-      modePending = false; previewMode = null; renderModeOptions();
+      modePending = false; pendingMode = null; previewMode = null; renderModeOptions();
       $("dashboardMessage").textContent = "No s'ha pogut enviar l'ordre: " + error.message;
     } finally { document.querySelectorAll(".mode-option").forEach(b => b.disabled = false); }
   });
@@ -612,13 +636,16 @@ $("saveScheduleButton").addEventListener("click", async () => {
   try { rows = readScheduleEditor(); } catch (error) { $("scheduleMessage").textContent = error.message; return; }
   if (!confirm("Vols desar aquesta programació setmanal?")) return;
   scheduleSaving = true; $("saveScheduleButton").disabled = true;
-  $("scheduleMessage").textContent = "Desant els set dies...";
+  $("scheduleMessage").textContent = "Desant la programació...";
   try {
-    for (const row of rows) await api("/api/schedule", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(row)});
+    await api("/api/schedule/bulk", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({base_revision:editorRevision, schedule:rows})});
     scheduleEditorDirty = false;
     $("scheduleMessage").textContent = "Programació desada a Cloudflare. La LilyGO l'actualitzarà automàticament.";
     await loadState();
-  } catch (error) { $("scheduleMessage").textContent = "Error en desar: " + error.message; }
+  } catch (error) {
+    if (error.status === 409) { scheduleEditorDirty = false; await loadState(); }
+    $("scheduleMessage").textContent = (error.status === 409 ? "" : "Error en desar: ") + error.message;
+  }
   finally { scheduleSaving = false; $("saveScheduleButton").disabled = false; }
 });
 
@@ -645,7 +672,7 @@ $("loginForm").addEventListener("submit", async event => {
       throw new Error(data.error || "Credencials incorrectes");
     }
 
-    sessionStorage.setItem("caldera_token", data.token);
+    localStorage.setItem("caldera_token", data.token);
     $("password").value = "";
 
     await api("/api/me");
@@ -674,7 +701,7 @@ $("logoutButton").addEventListener("click", async () => {
     }
   } catch {}
 
-  sessionStorage.removeItem("caldera_token");
+  localStorage.removeItem("caldera_token");
   showLogin("Sessió tancada correctament.");
 });
 
@@ -687,7 +714,7 @@ async function init() {
     showDashboard();
     startRefresh();
   } catch {
-    sessionStorage.removeItem("caldera_token");
+    localStorage.removeItem("caldera_token");
     showLogin("La sessió anterior no és vàlida. Inicia sessió.");
   }
 }
