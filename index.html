@@ -146,6 +146,32 @@ h1 { font-size:21px; margin:0; letter-spacing:-.5px; }
   padding:4px 7px;
   white-space:nowrap;
 }
+.signal-line {
+  display:flex;align-items:center;gap:9px;
+  font-size:13px;margin-top:11px;
+}
+.signal-label { min-width:0;flex:1; }
+.meter {
+  width:64px;height:7px;border-radius:5px;
+  background:#e3e9ec;overflow:hidden;flex:none;
+}
+.meter > span { display:block;height:100%;width:0;background:var(--green); }
+.meter.warn > span { background:#d79a2b; }
+.meter.bad > span { background:var(--red); }
+.heat-hero {
+  display:flex;align-items:center;gap:14px;margin:6px 0 4px;
+}
+.heat-icon { font-size:46px;line-height:1; }
+.big-temp { font-size:34px;font-weight:750;letter-spacing:-1px; }
+.setpoint-row {
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin-top:14px;padding:12px;background:#f5f8f9;border-radius:12px;
+}
+.setpoint-controls { display:flex;align-items:center;gap:12px; }
+.setpoint-controls button {
+  width:44px;height:44px;padding:0;font-size:22px;border-radius:12px;
+}
+.setpoint-value { font-size:22px;font-weight:750;min-width:84px;text-align:center; }
 .mode-notice {
   background:#f3f7f8;
   border-radius:12px;
@@ -248,6 +274,16 @@ footer {
       <span id="connectionDot" class="dot"></span>
       <span id="connectionText">Comprovant connexió...</span>
     </div>
+    <div class="signal-line">
+      <span>📶</span>
+      <span id="wifiText" class="signal-label">Wi-Fi: —</span>
+      <span id="wifiMeter" class="meter"><span></span></span>
+    </div>
+    <div class="signal-line">
+      <span>🔵</span>
+      <span id="bleText" class="signal-label">Bluetooth (sensor): —</span>
+      <span id="bleMeter" class="meter"><span></span></span>
+    </div>
     <div class="refresh-panel">
       <div class="status-line">
         <span class="dot online"></span>
@@ -273,70 +309,90 @@ footer {
       <span class="icon">♨</span> Funcionament
     </h2>
 
-    <div class="muted">Mode actual registrat</div>
-    <div id="mode" class="mode">—</div>
+    <div class="heat-hero">
+      <div id="heatIcon" class="heat-icon">—</div>
+      <div>
+        <div class="muted">Mode actual registrat</div>
+        <div id="mode" class="mode">—</div>
+        <div id="modeSub" class="muted"></div>
+      </div>
+    </div>
 
     <div class="info-grid">
+      <div class="info">
+        <div class="info-label">Temperatura de casa</div>
+        <div id="tempNow" class="info-value">—</div>
+      </div>
+      <div class="info">
+        <div class="info-label">Humitat</div>
+        <div id="humNow" class="info-value">—</div>
+      </div>
+      <div class="info">
+        <div class="info-label">Demanda a la caldera</div>
+        <div id="demandNow" class="info-value">—</div>
+      </div>
       <div class="info">
         <div class="info-label">Parada temporal</div>
         <div id="stopStatus" class="info-value">—</div>
       </div>
-      <div class="info">
-        <div class="info-label">Sessió</div>
-        <div id="userName" class="info-value">—</div>
+    </div>
+
+    <div class="setpoint-row">
+      <div>
+        <div class="info-label">Temperatura de consigna</div>
+        <div id="setpointNote" class="muted"></div>
+      </div>
+      <div class="setpoint-controls">
+        <button id="spMinus" type="button" aria-label="Baixar 0,5 graus">−</button>
+        <div id="setpointValue" class="setpoint-value">—</div>
+        <button id="spPlus" type="button" aria-label="Pujar 0,5 graus">+</button>
       </div>
     </div>
+    <div id="reasonNow" class="muted" style="margin-top:10px"></div>
 
     <div style="margin-top:20px;font-size:14px;font-weight:700">
       Selecciona el mode de funcionament
     </div>
 
     <div class="mode-options" id="modeOptions">
-      <button type="button" class="mode-option" data-mode="MANUAL">
+      <button type="button" class="mode-option" data-mode="HIVERN">
         <span class="mode-option-top">
-          <span>Manual</span>
+          <span>🔥 Calefacció engegada</span>
           <span class="mode-tag hidden">Mode actual</span>
         </span>
         <span class="mode-option-description">
-          La calefacció es governa amb l'interruptor de la caldera.
+          El termòstat manté la temperatura de consigna a totes hores.
+        </span>
+      </button>
+
+      <button type="button" class="mode-option" data-mode="ESTIU">
+        <span class="mode-option-top">
+          <span>❄️ Calefacció parada</span>
+          <span class="mode-tag hidden">Mode actual</span>
+        </span>
+        <span class="mode-option-description">
+          La calefacció no s'engega fins que no canviïs el mode.
         </span>
       </button>
 
       <button type="button" class="mode-option" data-mode="PROGRAMAT">
         <span class="mode-option-top">
-          <span>Programat</span>
+          <span>🗓 Programació</span>
           <span class="mode-tag hidden">Mode actual</span>
         </span>
         <span class="mode-option-description">
           Segueix els horaris setmanals configurats.
         </span>
       </button>
+    </div>
 
-      <button type="button" class="mode-option" data-mode="ESTIU">
-        <span class="mode-option-top">
-          <span>Estiu</span>
-          <span class="mode-tag hidden">Mode actual</span>
-        </span>
-        <span class="mode-option-description">
-          Manté seleccionat el funcionament en mode d'estiu,
-          independentment dels horaris.
-        </span>
-      </button>
-
-      <button type="button" class="mode-option" data-mode="HIVERN">
-        <span class="mode-option-top">
-          <span>Hivern</span>
-          <span class="mode-tag hidden">Mode actual</span>
-        </span>
-        <span class="mode-option-description">
-          Manté seleccionat el funcionament en mode d'hivern,
-          independentment dels horaris.
-        </span>
-      </button>
+    <div style="margin-top:14px" class="info">
+      <div class="info-label">Sessió</div>
+      <div id="userName" class="info-value">—</div>
     </div>
 
     <div id="modeNotice" class="mode-notice">
-      Les ordres s'envien a la LilyGO. El canvi només es considera aplicat quan la placa el confirma.
+      Les ordres s'envien a la LilyGO. El canvi només es considera aplicat quan la placa el confirma. La palanca de la caixa ha d'estar a la posició LilyGO.
     </div>
   </div>
 
@@ -378,7 +434,11 @@ const $ = id => document.getElementById(id);
 let refreshTimer = null;
 let refreshInProgress = false;
 let scheduleEditorDirty = false;
-let actualMode = "MANUAL";
+let actualMode = "ESTIU";
+let lastTelemetry = {};
+let spTarget = null;
+let spTimer = null;
+let spSentAt = 0;
 let previewMode = null;
 let scheduleRows = [];
 let modePending = false;
@@ -438,28 +498,83 @@ function minutesToTime(value) {
 
 function modeName(value) {
   const names = {
-    MANUAL:"Manual",
-    PROGRAMAT:"Programat",
-    SCHEDULE:"Programat",
-    ESTIU:"Estiu",
-    SUMMER:"Estiu",
-    "ESTIU REMOT":"Estiu",
-    HIVERN:"Hivern",
-    WINTER:"Hivern",
-    "HIVERN REMOT":"Hivern"
+    MANUAL:"Calefacció parada",
+    PROGRAMAT:"Programació",
+    SCHEDULE:"Programació",
+    ESTIU:"Calefacció parada",
+    HIVERN:"Calefacció engegada"
   };
   return names[value] || value || "Desconegut";
 }
 
 function normalizedMode(value) {
-  const aliases = {
-    SCHEDULE:"PROGRAMAT",
-    SUMMER:"ESTIU",
-    "ESTIU REMOT":"ESTIU",
-    WINTER:"HIVERN",
-    "HIVERN REMOT":"HIVERN"
-  };
-  return aliases[value] || value || "MANUAL";
+  const aliases = { SCHEDULE:"PROGRAMAT", MANUAL:"ESTIU", SUMMER:"ESTIU", WINTER:"HIVERN" };
+  return aliases[value] || value || "ESTIU";
+}
+
+function fmtTemp(v) {
+  return Number(v).toLocaleString("ca-ES", { minimumFractionDigits:1, maximumFractionDigits:1 });
+}
+
+function setMeter(id, percent) {
+  const el = $(id);
+  const p = Math.max(0, Math.min(100, Number(percent) || 0));
+  el.firstElementChild.style.width = p + "%";
+  el.classList.toggle("warn", p < 50 && p >= 25);
+  el.classList.toggle("bad", p < 25);
+}
+
+function renderSignals(online, t) {
+  if (online && typeof t.wifi_rssi === "number") {
+    $("wifiText").textContent = "Wi-Fi: " + (t.wifi_quality || "—") +
+      " (" + t.wifi_rssi + " dBm · " + t.wifi_percent + " %)";
+    setMeter("wifiMeter", t.wifi_percent);
+  } else {
+    $("wifiText").textContent = "Wi-Fi: sense dades";
+    setMeter("wifiMeter", 0);
+  }
+
+  const st = t.sensor_state;
+  let text = "Bluetooth (sensor): sense dades";
+  let pct = 0;
+  if (!online) text = "Bluetooth (sensor): sense dades";
+  else if (st === "NO_CONFIGURAT") text = "Bluetooth (sensor): sense configurar (mode prova)";
+  else if (st === "SENSE_PAQUETS") text = "Bluetooth (sensor): encara no rebo cap paquet";
+  else if (typeof t.sensor_rssi === "number") {
+    text = "Bluetooth (sensor): " + (t.sensor_quality || "—") +
+      " (" + t.sensor_rssi + " dBm · " + t.sensor_percent + " %)";
+    if (st === "SENSE_DADES") text += " · SENSE DADES RECENTS";
+    pct = t.sensor_percent;
+  }
+  $("bleText").textContent = text;
+  setMeter("bleMeter", pct);
+}
+
+function renderThermostat(state, online) {
+  const t = state.telemetry || {};
+  lastTelemetry = t;
+  const mode = normalizedMode(state.control_mode);
+  const allowed = typeof t.heating_allowed === "boolean"
+    ? t.heating_allowed : mode === "HIVERN";
+
+  $("heatIcon").textContent = allowed ? "🔥" : "❄️";
+  $("mode").textContent = modeName(state.control_mode);
+  $("modeSub").textContent = mode === "PROGRAMAT"
+    ? (allowed ? "Ara: calefacció engegada" : "Ara: calefacció parada") : "";
+
+  $("tempNow").textContent = typeof t.temperature === "number" ? fmtTemp(t.temperature) + " °C" : "—";
+  $("humNow").textContent = typeof t.humidity === "number" ? Math.round(t.humidity) + " %" : "—";
+  $("demandNow").textContent = typeof t.heating === "boolean"
+    ? (t.heating ? "Sí 🔥" : "No") : "—";
+  $("reasonNow").textContent = t.controller_reason ? "Termòstat: " + t.controller_reason : "";
+
+  const confirmed = typeof t.setpoint === "number" ? t.setpoint : null;
+  if (spTarget !== null && (confirmed === spTarget || Date.now() - spSentAt > 30000)) spTarget = null;
+  const shown = spTarget !== null ? spTarget : confirmed;
+  $("setpointValue").textContent = shown !== null ? fmtTemp(shown) + " °C" : "—";
+  $("setpointNote").textContent = spTarget !== null ? "Enviant a la placa..." : "Passos de 0,5 °C";
+  $("spMinus").disabled = $("spPlus").disabled = confirmed === null && spTarget === null;
+  renderSignals(online, t);
 }
 
 function renderModeOptions() {
@@ -499,8 +614,8 @@ function renderState(state) {
   actualMode = normalizedMode(state.control_mode);
   previewMode = modePending ? pendingMode : null;
 
-  $("mode").textContent = modeName(state.control_mode);
   renderModeOptions();
+  renderThermostat(state, online);
 
   const until = Number(state.stop_override_until || 0);
   if (until > Math.floor(Date.now()/1000)) {
@@ -622,6 +737,30 @@ document.querySelectorAll(".mode-option").forEach(button => {
     } finally { document.querySelectorAll(".mode-option").forEach(b => b.disabled = false); }
   });
 });
+
+function changeSetpoint(delta) {
+  const base = spTarget !== null ? spTarget
+    : (typeof lastTelemetry.setpoint === "number" ? lastTelemetry.setpoint : null);
+  if (base === null) return;
+  spTarget = Math.min(26, Math.max(10, Math.round((base + delta) * 2) / 2));
+  spSentAt = Date.now();
+  $("setpointValue").textContent = fmtTemp(spTarget) + " °C";
+  $("setpointNote").textContent = "Enviant a la placa...";
+  clearTimeout(spTimer);
+  spTimer = setTimeout(async () => {
+    const value = spTarget;
+    try {
+      await api("/api/setpoint", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({value})});
+      $("dashboardMessage").textContent = "Consigna enviada: " + fmtTemp(value) + " °C. Esperant que la LilyGO la confirmi...";
+    } catch (error) {
+      spTarget = null;
+      $("dashboardMessage").textContent = "No s'ha pogut enviar la consigna: " + error.message;
+      loadState();
+    }
+  }, 700);
+}
+$("spMinus").addEventListener("click", () => changeSetpoint(-0.5));
+$("spPlus").addEventListener("click", () => changeSetpoint(0.5));
 
 $("scheduleEditor").addEventListener("focusin", () => {
   scheduleEditorDirty = true;
