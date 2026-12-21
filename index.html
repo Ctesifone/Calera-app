@@ -267,7 +267,7 @@ footer {
 </section>
 
 <section id="dashboard" class="hidden">
-  <div class="card">
+  <div class="card main-card">
     <h2 class="card-title">
       <span class="icon">📡</span> Connexió del dispositiu
     </h2>
@@ -305,7 +305,7 @@ footer {
     </div>
   </div>
 
-  <div class="card">
+  <div class="card main-card">
     <h2 class="card-title">
       <span class="icon">♨</span> Funcionament
     </h2>
@@ -327,6 +327,10 @@ footer {
       <div class="info">
         <div class="info-label">Humitat</div>
         <div id="humNow" class="info-value">—</div>
+      </div>
+      <div class="info">
+        <div class="info-label">Bateria del sensor</div>
+        <div id="sensorBattery" class="info-value">—</div>
       </div>
       <div class="info">
         <div class="info-label">Demanda a la caldera</div>
@@ -397,20 +401,31 @@ footer {
     </div>
   </div>
 
-  <div class="card">
-    <h2 class="card-title">
-      <span class="icon">🗓</span> Programació setmanal
-    </h2>
+  <div class="card main-card" id="scheduleNavCard">
+    <h2 class="card-title">🗓 Programació setmanal</h2>
+    <div class="muted">Configura dues franges horàries independents per a cada dia.</div>
+    <button id="openSchedulePage" style="width:100%;margin-top:14px">Obrir programació →</button>
+  </div>
+
+  <div class="card hidden" id="schedulePage">
+    <h2 class="card-title">🗓 Programació setmanal</h2>
     <div id="weekList"></div>
-    <div class="notice">
-      Modifica els dies i desa la programació. Els canvis s'enviaran a Cloudflare i la LilyGO els sincronitzarà automàticament.
-    </div>
+    <div class="notice">Cada franja es pot activar o desactivar independentment. La segona franja és opcional. Les dues franges actives d'un mateix dia no poden solapar-se.</div>
     <div id="scheduleEditor" style="margin-top:14px"></div>
     <button id="saveScheduleButton" style="width:100%;margin-top:14px">Desar programació</button>
     <div id="scheduleMessage" class="muted" style="margin-top:10px"></div>
+    <button id="closeSchedulePage" class="secondary" style="width:100%;margin-top:12px">← Tornar a l'inici</button>
   </div>
 
-  <div class="card">
+  <div class="card main-card" id="temperatureHistoryCard">
+    <h2 class="card-title">🌡 Històric de temperatura · 7 dies</h2>
+    <div class="muted">Mitjana de les lectures rebudes en cada interval de 30 minuts.</div>
+    <div style="position:relative;width:100%;margin-top:12px"><canvas id="temperatureChart" height="220" style="display:block;width:100%;height:220px"></canvas></div>
+    <div id="historyMessage" class="muted" style="margin-top:8px">Carregant històric...</div>
+    <button id="refreshHistoryButton" class="secondary" style="width:100%;margin-top:10px">↻ Actualitzar gràfic</button>
+  </div>
+
+  <div class="card main-card">
     <button id="logoutButton" class="secondary"
       style="width:100%">Tancar sessió</button>
     <div id="dashboardMessage" class="muted" style="margin-top:12px"></div>
@@ -457,6 +472,7 @@ function showLogin(message = "") {
 function showDashboard() {
   $("login").classList.add("hidden");
   $("dashboard").classList.remove("hidden");
+  showSchedulePage(false);
 }
 
 function token() {
@@ -566,6 +582,7 @@ function renderThermostat(state, online) {
 
   $("tempNow").textContent = typeof t.temperature === "number" ? fmtTemp(t.temperature) + " °C" : "—";
   $("humNow").textContent = typeof t.humidity === "number" ? Math.round(t.humidity) + " %" : "—";
+  $("sensorBattery").textContent = typeof t.sensor_battery === "number" ? Math.round(t.sensor_battery) + " %" : "—";
   $("demandNow").textContent = typeof t.heating === "boolean"
     ? (t.heating ? "Sí 🔥" : "No") : "—";
   $("reasonNow").textContent = t.controller_reason ? "Termòstat: " + t.controller_reason : "";
@@ -630,20 +647,29 @@ function renderState(state) {
 function renderSchedule(rows) {
   scheduleRows = [...rows].sort((a,b) => Number(a.day)-Number(b.day)).map(r => ({
     day:Number(r.day), enabled:Number(r.enabled) === 1,
-    start_minute:Number(r.start_minute), stop_minute:Number(r.stop_minute)
+    start_minute:Number(r.start_minute), stop_minute:Number(r.stop_minute),
+    enabled2:Number(r.enabled2) === 1,
+    start_minute2:Number(r.start_minute2 ?? 1080), stop_minute2:Number(r.stop_minute2 ?? 1320)
   }));
   $("weekList").innerHTML = scheduleRows.map(day => {
-    const hours = minutesToTime(day.start_minute) + " – " + minutesToTime(day.stop_minute);
-    return `<div class="day"><span class="day-name">${DAYS[day.day]}</span><span class="hours">${day.enabled ? hours : "—"}</span><span class="day-state ${day.enabled ? "" : "disabled"}">${day.enabled ? "ACTIU" : "INACTIU"}</span></div>`;
+    const first = day.enabled ? minutesToTime(day.start_minute) + "–" + minutesToTime(day.stop_minute) : "F1 OFF";
+    const second = day.enabled2 ? minutesToTime(day.start_minute2) + "–" + minutesToTime(day.stop_minute2) : "F2 OFF";
+    return `<div class="day"><span class="day-name">${DAYS[day.day]}</span><span class="hours">${first} · ${second}</span><span class="day-state ${day.enabled || day.enabled2 ? "" : "disabled"}">${day.enabled || day.enabled2 ? "ACTIU" : "INACTIU"}</span></div>`;
   }).join("");
   if (!scheduleEditorDirty) {
     editorRevision = Math.max(0, ...rows.map(r => Number(r.updated_at) || 0));
     $("scheduleEditor").innerHTML = scheduleRows.map(day => `
-      <div style="padding:12px 0;border-bottom:1px solid var(--line)">
-        <label style="display:flex;align-items:center;gap:9px;margin:0 0 8px"><input type="checkbox" data-enabled="${day.day}" ${day.enabled ? "checked" : ""} style="width:auto;margin:0">${DAYS[day.day]}</label>
+      <div style="padding:14px 0;border-bottom:1px solid var(--line)">
+        <div style="font-weight:700;margin-bottom:8px">${DAYS[day.day]}</div>
+        <label style="display:flex;align-items:center;gap:9px;margin:0 0 8px"><input type="checkbox" data-enabled="${day.day}" ${day.enabled ? "checked" : ""} style="width:auto;margin:0"> Activar franja 1</label>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <label>Inici<input type="time" data-start="${day.day}" value="${minutesToTime(day.start_minute)}"></label>
-          <label>Final<input type="time" data-stop="${day.day}" value="${minutesToTime(day.stop_minute)}"></label>
+          <label>Inici F1<input type="time" data-start="${day.day}" value="${minutesToTime(day.start_minute)}"></label>
+          <label>Final F1<input type="time" data-stop="${day.day}" value="${minutesToTime(day.stop_minute)}"></label>
+        </div>
+        <label style="display:flex;align-items:center;gap:9px;margin:12px 0 8px"><input type="checkbox" data-enabled2="${day.day}" ${day.enabled2 ? "checked" : ""} style="width:auto;margin:0"> Activar franja 2</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <label>Inici F2<input type="time" data-start2="${day.day}" value="${minutesToTime(day.start_minute2)}"></label>
+          <label>Final F2<input type="time" data-stop2="${day.day}" value="${minutesToTime(day.stop_minute2)}"></label>
         </div>
       </div>`).join("");
   }
@@ -652,23 +678,114 @@ function renderSchedule(rows) {
 function readScheduleEditor() {
   return scheduleRows.map(row => {
     const enabled = document.querySelector(`[data-enabled="${row.day}"]`).checked;
-    const startText = document.querySelector(`[data-start="${row.day}"]`).value;
-    const stopText = document.querySelector(`[data-stop="${row.day}"]`).value;
+    const enabled2 = document.querySelector(`[data-enabled2="${row.day}"]`).checked;
+    const fields = [
+      document.querySelector(`[data-start="${row.day}"]`).value,
+      document.querySelector(`[data-stop="${row.day}"]`).value,
+      document.querySelector(`[data-start2="${row.day}"]`).value,
+      document.querySelector(`[data-stop2="${row.day}"]`).value
+    ];
     const toMinutes = value => { const [h,m] = value.split(":").map(Number); return h*60+m; };
-    const keepOriginal = () => ({day:row.day, enabled:0, start_minute:row.start_minute, stop_minute:row.stop_minute});
-    if (!startText || !stopText) {
-      if (enabled) throw new Error("A " + DAYS[row.day] + ", cal indicar l'hora d'inici i la d'aturada.");
-      return keepOriginal();
+    const parseRange = (startText, stopText, isEnabled, fallbackStart, fallbackStop, label) => {
+      if (!startText || !stopText) {
+        if (isEnabled) throw new Error("A " + DAYS[row.day] + ", cal indicar inici i final de " + label + ".");
+        return [fallbackStart, fallbackStop];
+      }
+      const start = toMinutes(startText);
+      let stop = toMinutes(stopText);
+      if (stop === 0) stop = 1440;
+      if (stop <= start) {
+        if (isEnabled) throw new Error("A " + DAYS[row.day] + ", el final de " + label + " ha de ser posterior a l'inici.");
+        return [fallbackStart, fallbackStop];
+      }
+      return [start, stop];
+    };
+    const [start, stop] = parseRange(fields[0], fields[1], enabled, row.start_minute, row.stop_minute, "la franja 1");
+    const [start2, stop2] = parseRange(fields[2], fields[3], enabled2, row.start_minute2, row.stop_minute2, "la franja 2");
+    if (enabled && enabled2 && !(stop <= start2 || stop2 <= start)) {
+      throw new Error("A " + DAYS[row.day] + ", les dues franges horàries no poden solapar-se.");
     }
-    const start = toMinutes(startText);
-    let stop = toMinutes(stopText);
-    if (stop === 0) stop = 1440; // 00:00 = mitjanit al final del dia
-    if (stop <= start) {
-      if (enabled) throw new Error("A " + DAYS[row.day] + ", l'hora final ha de ser posterior a la inicial.");
-      return keepOriginal(); // dia desactivat: es conserven els valors anteriors
-    }
-    return {day:row.day, enabled:enabled ? 1 : 0, start_minute:start, stop_minute:stop};
+    return {day:row.day, enabled:enabled ? 1 : 0, start_minute:start, stop_minute:stop,
+      enabled2:enabled2 ? 1 : 0, start_minute2:start2, stop_minute2:stop2};
   });
+}
+
+let historyLastLoad = 0;
+let temperatureHistory = [];
+
+function drawTemperatureChart(rows) {
+  const canvas = $("temperatureChart");
+  const width = Math.max(280, canvas.clientWidth || 320);
+  const height = 220;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const left = 38, right = 10, top = 12, bottom = 28;
+  const plotW = width-left-right, plotH = height-top-bottom;
+  const valid = rows.filter(r => typeof r.temperature === "number");
+  if (!valid.length) {
+    ctx.fillStyle = "#74818a"; ctx.font = "13px Arial";
+    ctx.fillText("Encara no hi ha lectures històriques", left, height/2);
+    return;
+  }
+  let min = Math.floor(Math.min(...valid.map(r => r.temperature)) - 1);
+  let max = Math.ceil(Math.max(...valid.map(r => r.temperature)) + 1);
+  if (max - min < 3) { min -= 1; max += 1; }
+  ctx.font = "10px Arial"; ctx.fillStyle = "#74818a"; ctx.strokeStyle = "#e4e9ed"; ctx.lineWidth = 1;
+  for (let i=0;i<=4;i++) {
+    const y = top + plotH*i/4;
+    const value = max - (max-min)*i/4;
+    ctx.beginPath(); ctx.moveTo(left,y); ctx.lineTo(width-right,y); ctx.stroke();
+    ctx.fillText(value.toFixed(1).replace(".",",") + "°", 2, y+3);
+  }
+  const from = Math.floor(Date.now()/1000)-7*86400;
+  const to = Math.floor(Date.now()/1000);
+  let previous = null;
+  for (const point of rows) {
+    if (typeof point.temperature !== "number") { previous = null; continue; }
+    const x = left + ((Number(point.timestamp)-from)/(to-from))*plotW;
+    const y = top + ((max-point.temperature)/(max-min))*plotH;
+    if (!previous || Number(point.timestamp)-previous.t > 2700) {
+      ctx.beginPath(); ctx.arc(x,y,2,0,Math.PI*2); ctx.fillStyle = "#57358f"; ctx.fill();
+    } else {
+      ctx.beginPath(); ctx.moveTo(previous.x,previous.y); ctx.lineTo(x,y);
+      ctx.strokeStyle = "#57358f"; ctx.lineWidth = 2; ctx.stroke();
+    }
+    previous = {x,y,t:Number(point.timestamp)};
+  }
+  ctx.fillStyle = "#74818a"; ctx.font = "10px Arial";
+  for (let i=0;i<=7;i+=1) {
+    const x = left + plotW*i/7;
+    const d = new Date((from + (to-from)*i/7)*1000);
+    const label = d.toLocaleDateString("ca-ES", {day:"2-digit",month:"2-digit"});
+    ctx.fillText(label, Math.min(width-right-28, Math.max(left-8,x-13)), height-8);
+  }
+}
+
+async function loadTemperatureHistory(force = false) {
+  if (!force && Date.now()-historyLastLoad < 600000) return;
+  $("historyMessage").textContent = "Carregant històric...";
+  try {
+    const data = await api("/api/history");
+    temperatureHistory = data.history || [];
+    drawTemperatureChart(temperatureHistory);
+    historyLastLoad = Date.now();
+    $("historyMessage").textContent = temperatureHistory.length
+      ? temperatureHistory.length + " intervals amb dades · les franges sense lectures queden en blanc."
+      : "Encara no hi ha dades. L'històric començarà a omplir-se quan la LilyGO publiqui lectures.";
+  } catch (error) {
+    $("historyMessage").textContent = "No s'ha pogut carregar l'històric: " + error.message;
+  }
+}
+
+function showSchedulePage(open) {
+  $("schedulePage").classList.toggle("hidden", !open);
+  document.querySelectorAll("#dashboard > .main-card").forEach(card => card.classList.toggle("hidden", open));
+  if (open) window.scrollTo({top:0,behavior:"smooth"});
+  else window.scrollTo({top:0,behavior:"smooth"});
 }
 
 async function loadState() {
@@ -690,6 +807,7 @@ async function loadState() {
     }
     renderState(data.state);
     renderSchedule(data.schedule || []);
+    loadTemperatureHistory();
     $("userName").textContent = data.username || "Usuari";
     $("dashboardMessage").textContent =
       commandNote || "Dades consultades correctament.";
@@ -763,6 +881,10 @@ function changeSetpoint(delta) {
 }
 $("spMinus").addEventListener("click", () => changeSetpoint(-0.5));
 $("spPlus").addEventListener("click", () => changeSetpoint(0.5));
+$("openSchedulePage").addEventListener("click", () => showSchedulePage(true));
+$("closeSchedulePage").addEventListener("click", () => showSchedulePage(false));
+$("refreshHistoryButton").addEventListener("click", () => loadTemperatureHistory(true));
+window.addEventListener("resize", () => { if (temperatureHistory.length) drawTemperatureChart(temperatureHistory); });
 
 $("scheduleEditor").addEventListener("focusin", () => {
   scheduleEditorDirty = true;
