@@ -285,6 +285,12 @@ footer {
       <span id="bleText" class="signal-label">Bluetooth (sensor): —</span>
       <span id="bleMeter" class="meter"><span></span></span>
     </div>
+    <div class="info-grid" style="margin-top:10px">
+      <div class="info">
+        <div class="info-label">Bateria del sensor Bluetooth</div>
+        <div id="sensorBattery" class="info-value">—</div>
+      </div>
+    </div>
     <div class="refresh-panel">
       <div class="status-line">
         <span class="dot online"></span>
@@ -327,10 +333,6 @@ footer {
       <div class="info">
         <div class="info-label">Humitat</div>
         <div id="humNow" class="info-value">—</div>
-      </div>
-      <div class="info">
-        <div class="info-label">Bateria del sensor</div>
-        <div id="sensorBattery" class="info-value">—</div>
       </div>
       <div class="info">
         <div class="info-label">Demanda a la caldera</div>
@@ -566,6 +568,10 @@ function renderSignals(online, t) {
   }
   $("bleText").textContent = text;
   setMeter("bleMeter", pct);
+  const battery = online && typeof t.sensor_battery === "number"
+    ? Math.max(0, Math.min(100, Math.round(t.sensor_battery))) + " %"
+    : "—";
+  $("sensorBattery").textContent = battery;
 }
 
 function renderThermostat(state, online) {
@@ -582,7 +588,6 @@ function renderThermostat(state, online) {
 
   $("tempNow").textContent = typeof t.temperature === "number" ? fmtTemp(t.temperature) + " °C" : "—";
   $("humNow").textContent = typeof t.humidity === "number" ? Math.round(t.humidity) + " %" : "—";
-  $("sensorBattery").textContent = typeof t.sensor_battery === "number" ? Math.round(t.sensor_battery) + " %" : "—";
   $("demandNow").textContent = typeof t.heating === "boolean"
     ? (t.heating ? "Sí 🔥" : "No") : "—";
   $("reasonNow").textContent = t.controller_reason ? "Termòstat: " + t.controller_reason : "";
