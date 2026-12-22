@@ -345,13 +345,24 @@ footer {
 
     <div class="setpoint-row">
       <div>
-        <div id="setpointLabel" class="info-label">Consigna del mode ENGEGADA</div>
-        <div id="setpointNote" class="muted"></div>
+        <div id="manualSetpointLabel" class="info-label">Temperatura fixada en mode Calefacció engegada</div>
+        <div id="manualSetpointNote" class="muted">Consigna independent · passos de 0,5 °C</div>
       </div>
       <div class="setpoint-controls">
-        <button id="spMinus" type="button" aria-label="Baixar 0,5 graus">−</button>
-        <div id="setpointValue" class="setpoint-value">—</div>
-        <button id="spPlus" type="button" aria-label="Pujar 0,5 graus">+</button>
+        <button id="manualSpMinus" type="button" aria-label="Baixar 0,5 graus la temperatura de calefacció">−</button>
+        <div id="manualSetpointValue" class="setpoint-value">—</div>
+        <button id="manualSpPlus" type="button" aria-label="Pujar 0,5 graus la temperatura de calefacció">+</button>
+      </div>
+    </div>
+    <div class="setpoint-row">
+      <div>
+        <div id="scheduledSetpointLabel" class="info-label">Temperatura fixada en mode Programació</div>
+        <div id="scheduledSetpointNote" class="muted">Consigna independent · passos de 0,5 °C</div>
+      </div>
+      <div class="setpoint-controls">
+        <button id="scheduledSpMinus" type="button" aria-label="Baixar 0,5 graus la temperatura de programació">−</button>
+        <div id="scheduledSetpointValue" class="setpoint-value">—</div>
+        <button id="scheduledSpPlus" type="button" aria-label="Pujar 0,5 graus la temperatura de programació">+</button>
       </div>
     </div>
     <div id="reasonNow" class="muted" style="margin-top:10px"></div>
@@ -453,10 +464,9 @@ let refreshInProgress = false;
 let scheduleEditorDirty = false;
 let actualMode = "ESTIU";
 let lastTelemetry = {};
-let spTarget = null;
-let lastSetpointMode = null;
-let spTimer = null;
-let spSentAt = 0;
+let spTargets = { manual: null, scheduled: null };
+let spTimers = { manual: null, scheduled: null };
+let spSentAt = { manual: 0, scheduled: 0 };
 let previewMode = null;
 let scheduleRows = [];
 let modePending = false;
@@ -574,15 +584,24 @@ function renderSignals(online, t) {
   $("sensorBattery").textContent = battery;
 }
 
+function renderSetpointControl(target, confirmedValue) {
+  const prefix = target === "manual" ? "manual" : "scheduled";
+  const confirmed = typeof confirmedValue === "number" ? confirmedValue : null;
+  if (spTargets[target] !== null &&
+      (confirmed === spTargets[target] || Date.now() - spSentAt[target] > 30000)) {
+    spTargets[target] = null;
+  }
+  const shown = spTargets[target] !== null ? spTargets[target] : confirmed;
+  $(prefix + "SetpointValue").textContent = shown !== null ? fmtTemp(shown) + " °C" : "—";
+  $(prefix + "SetpointNote").textContent = spTargets[target] !== null
+    ? "Enviant a la placa..." : "Consigna independent · passos de 0,5 °C";
+  $(prefix + "SpMinus").disabled = $(prefix + "SpPlus").disabled = shown === null;
+}
+
 function renderThermostat(state, online) {
   const t = state.telemetry || {};
   lastTelemetry = t;
   const mode = normalizedMode(state.control_mode);
-  if (lastSetpointMode !== null && mode !== lastSetpointMode) {
-    spTarget = null;
-    clearTimeout(spTimer);
-  }
-  lastSetpointMode = mode;
   const allowed = typeof t.heating_allowed === "boolean"
     ? t.heating_allowed : mode === "HIVERN";
 
@@ -597,19 +616,8 @@ function renderThermostat(state, online) {
     ? (t.heating ? "Sí 🔥" : "No") : "—";
   $("reasonNow").textContent = t.controller_reason ? "Termòstat: " + t.controller_reason : "";
 
-  const confirmed = typeof t.setpoint === "number" ? t.setpoint : null;
-  if (spTarget !== null && (confirmed === spTarget || Date.now() - spSentAt > 30000)) spTarget = null;
-  const shown = spTarget !== null ? spTarget : confirmed;
-  $("setpointLabel").textContent = mode === "PROGRAMAT"
-    ? "Consigna del mode PROGRAMAT"
-    : "Consigna del mode ENGEGADA";
-  $("setpointValue").textContent = shown !== null ? fmtTemp(shown) + " °C" : "—";
-  $("setpointNote").textContent = spTarget !== null
-    ? "Enviant a la placa..."
-    : (mode === "PROGRAMAT"
-      ? "Independent de la consigna ENGEGADA · passos de 0,5 °C"
-      : "Independent de la consigna PROGRAMAT · passos de 0,5 °C");
-  $("spMinus").disabled = $("spPlus").disabled = confirmed === null && spTarget === null;
+  renderSetpointControl("manual", t.manual_setpoint);
+  renderSetpointControl("scheduled", t.scheduled_setpoint);
   renderSignals(online, t);
 }
 
@@ -875,29 +883,31 @@ document.querySelectorAll(".mode-option").forEach(button => {
   });
 });
 
-function changeSetpoint(delta) {
-  const base = spTarget !== null ? spTarget
-    : (typeof lastTelemetry.setpoint === "number" ? lastTelemetry.setpoint : null);
+function changeSetpoint(target, delta) {
+  const key = target === "scheduled" ? "scheduled_setpoint" : "manual_setpoint";
+  const base = spTargets[target] !== null ? spTargets[target]
+    : (typeof lastTelemetry[key] === "number" ? lastTelemetry[key] : null);
   if (base === null) return;
-  spTarget = Math.min(26, Math.max(10, Math.round((base + delta) * 2) / 2));
-  spSentAt = Date.now();
-  $("setpointValue").textContent = fmtTemp(spTarget) + " °C";
-  $("setpointNote").textContent = "Enviant a la placa...";
-  clearTimeout(spTimer);
-  spTimer = setTimeout(async () => {
-    const value = spTarget;
+  spTargets[target] = Math.min(26, Math.max(10, Math.round((base + delta) * 2) / 2));
+  spSentAt[target] = Date.now();
+  renderSetpointControl(target, lastTelemetry[key]);
+  clearTimeout(spTimers[target]);
+  spTimers[target] = setTimeout(async () => {
+    const value = spTargets[target];
     try {
-      await api("/api/setpoint", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({value})});
-      $("dashboardMessage").textContent = "Consigna enviada: " + fmtTemp(value) + " °C. Esperant que la LilyGO la confirmi...";
+      await api("/api/setpoint", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({value, mode:target})});
+      $("dashboardMessage").textContent = "Consigna " + (target === "manual" ? "de calefacció engegada" : "de programació") + " enviada: " + fmtTemp(value) + " °C. Esperant que la LilyGO la confirmi...";
     } catch (error) {
-      spTarget = null;
+      spTargets[target] = null;
       $("dashboardMessage").textContent = "No s'ha pogut enviar la consigna: " + error.message;
       loadState();
     }
   }, 700);
 }
-$("spMinus").addEventListener("click", () => changeSetpoint(-0.5));
-$("spPlus").addEventListener("click", () => changeSetpoint(0.5));
+$("manualSpMinus").addEventListener("click", () => changeSetpoint("manual", -0.5));
+$("manualSpPlus").addEventListener("click", () => changeSetpoint("manual", 0.5));
+$("scheduledSpMinus").addEventListener("click", () => changeSetpoint("scheduled", -0.5));
+$("scheduledSpPlus").addEventListener("click", () => changeSetpoint("scheduled", 0.5));
 $("openSchedulePage").addEventListener("click", () => showSchedulePage(true));
 $("closeSchedulePage").addEventListener("click", () => showSchedulePage(false));
 $("refreshHistoryButton").addEventListener("click", () => loadTemperatureHistory(true));
