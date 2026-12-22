@@ -345,7 +345,7 @@ footer {
 
     <div class="setpoint-row">
       <div>
-        <div class="info-label">Temperatura de consigna</div>
+        <div id="setpointLabel" class="info-label">Consigna del mode ENGEGADA</div>
         <div id="setpointNote" class="muted"></div>
       </div>
       <div class="setpoint-controls">
@@ -454,6 +454,7 @@ let scheduleEditorDirty = false;
 let actualMode = "ESTIU";
 let lastTelemetry = {};
 let spTarget = null;
+let lastSetpointMode = null;
 let spTimer = null;
 let spSentAt = 0;
 let previewMode = null;
@@ -577,6 +578,11 @@ function renderThermostat(state, online) {
   const t = state.telemetry || {};
   lastTelemetry = t;
   const mode = normalizedMode(state.control_mode);
+  if (lastSetpointMode !== null && mode !== lastSetpointMode) {
+    spTarget = null;
+    clearTimeout(spTimer);
+  }
+  lastSetpointMode = mode;
   const allowed = typeof t.heating_allowed === "boolean"
     ? t.heating_allowed : mode === "HIVERN";
 
@@ -594,8 +600,15 @@ function renderThermostat(state, online) {
   const confirmed = typeof t.setpoint === "number" ? t.setpoint : null;
   if (spTarget !== null && (confirmed === spTarget || Date.now() - spSentAt > 30000)) spTarget = null;
   const shown = spTarget !== null ? spTarget : confirmed;
+  $("setpointLabel").textContent = mode === "PROGRAMAT"
+    ? "Consigna del mode PROGRAMAT"
+    : "Consigna del mode ENGEGADA";
   $("setpointValue").textContent = shown !== null ? fmtTemp(shown) + " °C" : "—";
-  $("setpointNote").textContent = spTarget !== null ? "Enviant a la placa..." : "Passos de 0,5 °C";
+  $("setpointNote").textContent = spTarget !== null
+    ? "Enviant a la placa..."
+    : (mode === "PROGRAMAT"
+      ? "Independent de la consigna ENGEGADA · passos de 0,5 °C"
+      : "Independent de la consigna PROGRAMAT · passos de 0,5 °C");
   $("spMinus").disabled = $("spPlus").disabled = confirmed === null && spTarget === null;
   renderSignals(online, t);
 }
